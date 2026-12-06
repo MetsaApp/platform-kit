@@ -77,7 +77,8 @@ func TestRequestServiceError(t *testing.T) {
 
 // Every request lands in nats_requests_total and
 // nats_request_duration_seconds with the service, the subject and its
-// outcome, which is what the dashboards and alerts key on.
+// outcome, which is what the dashboards and alerts key on. The histogram's
+// buckets are seconds, so a p95 over them means something.
 func TestRequestMetrics(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
@@ -115,6 +116,8 @@ func TestRequestMetrics(t *testing.T) {
 	require.True(t, ok, "histogram data is %T", histogram.Data)
 	samples := map[attribute.Set]uint64{}
 	for _, dp := range hist.DataPoints {
+		assert.Equal(t, []float64{0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}, dp.Bounds,
+			"bucket boundaries are seconds, not the OTel default milliseconds")
 		samples[dp.Attributes] = dp.Count
 		assert.Positive(t, dp.Sum)
 	}
