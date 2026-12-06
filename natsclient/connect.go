@@ -232,8 +232,12 @@ func (c *Client) initInstruments() error {
 	if err != nil {
 		return fmt.Errorf("natsclient: request counter: %w", err)
 	}
+	// Seconds, 1 ms to 10 s. The OTel default boundaries (0 to 10000) suit
+	// milliseconds, so in seconds every request fell in the 0 to 5 bucket.
+	buckets := []float64{0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
 	c.latency, err = meter.Float64Histogram("nats_request_duration_seconds",
-		metric.WithDescription("Request round trip, by subject and outcome."), metric.WithUnit("s"))
+		metric.WithDescription("Request round trip, by subject and outcome."), metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(buckets...))
 	if err != nil {
 		return fmt.Errorf("natsclient: request histogram: %w", err)
 	}
