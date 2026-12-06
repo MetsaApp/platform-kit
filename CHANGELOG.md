@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/MetsaApp/platform-kit/compare/v0.3.1...v0.3.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **natsclient:** give the request latency histogram bucket boundaries in seconds ([#13](https://github.com/MetsaApp/platform-kit/issues/13)) ([13066c8](https://github.com/MetsaApp/platform-kit/commit/13066c85046ced4ca0207581bb317e0aa879a951))
+
 ## [0.3.1](https://github.com/MetsaApp/platform-kit/compare/v0.3.0...v0.3.1) (2026-11-18)
 
 
