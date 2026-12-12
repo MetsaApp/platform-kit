@@ -39,7 +39,7 @@ jobs:
           files=$(git diff --name-only HEAD^1 HEAD)
           printf '%s\n' "$files"
           go=false ts=false
-          if printf '%s\n' "$files" | grep -qvE '^ts/|\.md$|^LICENSE$|^\.claude/|^\.githooks/|^scripts/check\.sh$|^\.release-please-manifest\.json$|^release-please-config\.json$|^\.github/workflows/(pr-title|release-please)\.yml$'; then go=true; fi
+          if printf '%s\n' "$files" | grep -qvE '^ts/|\.md$|^LICENSE$|^\.claude/|^\.release-please-manifest\.json$|^release-please-config\.json$|^\.github/workflows/(pr-title|release-please)\.yml$'; then go=true; fi
           if printf '%s\n' "$files" | grep -qE '^ts/|^package\.json$|^edgeauth/testdata/|^\.github/workflows/ci\.yml$'; then ts=true; fi
           printf 'go=%s\nts=%s\n' "$go" "$ts" | tee -a "$GITHUB_OUTPUT"
 
