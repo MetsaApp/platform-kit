@@ -1,48 +1,87 @@
-# Build, lint and test the module.
 name: ci
 
 on:
   pull_request:
   push:
     branches: [main]
+  merge_group:
+  workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  changes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
       contents: read
+    outputs:
+      go: ${{ steps.diff.outputs.go }}
+      ts: ${{ steps.diff.outputs.ts }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version-file: go.mod
-      - name: Build and test
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          go build ./... && go vet ./... && go test -race ./...
+          if [ "$EVENT" != pull_request ]; then
+            printf 'go=true\nts=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only HEAD^1 HEAD)
+          printf '%s\n' "$files"
+          go=false ts=false
+          if printf '%s\n' "$files" | grep -qvE '^ts/|\.md$|^LICENSE$|^\.claude/|^\.githooks/|^scripts/check\.sh$|^\.release-please-manifest\.json$|^release-please-config\.json$|^\.github/workflows/(pr-title|release-please)\.yml$'; then go=true; fi
+          if printf '%s\n' "$files" | grep -qE '^ts/|^package\.json$|^edgeauth/testdata/|^\.github/workflows/ci\.yml$'; then ts=true; fi
+          printf 'go=%s\nts=%s\n' "$go" "$ts" | tee -a "$GITHUB_OUTPUT"
 
-  lint:
+  go-test:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  go-lint:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
       - uses: golangci/golangci-lint-action@9fae48acfc02a90574d7c304a1758ef9895495fa # v7
         with:
           version: v2.11.3
 
-  # ts/edgeauth: the TypeScript verifier apps install from this repository.
-  # dist/ is committed (git installs run no build), so CI checks it matches
-  # the source, then runs the shared vectors under Node and under Bun.
   edgeauth-ts:
+    needs: changes
+    if: needs.changes.outputs.ts == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -51,19 +90,37 @@ jobs:
       run:
         working-directory: ts/edgeauth
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-      - name: Install
-        run: npm ci
-      - name: Check, build and test
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Committed dist matches the source
+        run: |
+          git diff --exit-code -- dist || { echo "::error::ts/edgeauth/dist is stale: run npm run build there and commit it"; exit 1; }
+      - run: npm test
+      - run: bun --bun x vitest run
+
+  ci-ok:
+    if: always()
+    needs: [changes, go-test, go-lint, edgeauth-ts]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
-          npm run check
-          npm run typecheck
-          npm run build
-          git diff --exit-code -- dist || { echo "ts/edgeauth/dist is stale: run npm run build and commit it"; exit 1; }
-          npm test
-          bun --bun x vitest run
+          printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad=$(printf '%s' "$NEEDS" | jq -r '[to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key] | join(", ")')
+          if [ -n "$bad" ]; then
+            echo "::error::failed or cancelled: $bad"
+            exit 1
+          fi
